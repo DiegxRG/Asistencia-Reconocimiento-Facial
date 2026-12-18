@@ -1,0 +1,46 @@
+name: trener-asistencia-lab
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-trener}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Ejecuta scripts/setup.ps1 para generar .env}
+      POSTGRES_DB: ${POSTGRES_DB:-trener_dev}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  api:
+    profiles: ["app"]
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-trener}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-trener_dev}
+      APP_ENV: development
+      ALLOW_SIMULATOR: "true"
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    profiles: ["app"]
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-trener}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-trener_dev}
+      APP_ENV: development
+      ALLOW_SIMULATOR: "true"
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+volumes:
+  postgres_data:
+

@@ -1,0 +1,104 @@
+.pilot-roster-upload {
+  display: grid;
+  gap: 16px;
+  padding: 0 clamp(16px, 3vw, 24px) 24px;
+}
+
+.pilot-roster-dropzone {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: clamp(22px, 5vw, 42px) 16px;
+  border: 2px dashed #a9bfa8;
+  border-radius: 14px;
+  background: #f8fbf4;
+  text-align: center;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.pilot-roster-dropzone.is-dragging,
+.pilot-roster-dropzone:focus-within {
+  border-color: #28684d;
+  background: #edf6e8;
+}
+
+.pilot-roster-dropzone strong {
+  color: #234b34;
+  font-size: 16px;
+}
+
+.pilot-roster-dropzone p,
+.pilot-roster-file-info span {
+  margin: 0;
+  color: #56705b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.pilot-roster-dropzone .school-button {
+  margin-top: 4px;
+}
+
+.pilot-roster-drop-icon,
+.pilot-roster-file-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  background: #e4efdf;
+  color: #28684d;
+}
+
+.pilot-roster-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid #d8e5d0;
+  border-radius: 12px;
+  background: #fbfdf8;
+}
+
+.pilot-roster-file-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+
+.pilot-roster-file-info {
+  display: grid;
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pilot-roster-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pilot-roster-actions .school-help {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.pilot-roster-actions .school-button {
+  margin-inline-start: auto;
+}
+
+.pilot-roster-upload .school-button:focus-visible {
+  outline: 2px solid #28684d;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pilot-roster-dropzone {
+    transition: none;
+  }
+}

@@ -1,0 +1,65 @@
+.arrival-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-left: auto;
+  border: 1px solid #ccdaca;
+  border-radius: 22px;
+  padding: 8px 13px;
+  background: white;
+  color: #21493b;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.arrival-mode:hover { border-color: #246e52; }
+.arrival-mode span { background: #667969; border-radius: 16px; width: 32px; padding: 3px; box-sizing: border-box; }
+.arrival-mode span::before { content: ''; display: block; width: 12px; height: 12px; background: white; border-radius: 50%; }
+.arrival-mode[data-active="true"] { background: #e6f6ea; }
+.arrival-mode[data-active="true"] span { background: #14754b; }
+.arrival-mode[data-active="true"] span::before { transform: translateX(14px); }
+.arrival-mode-dialog label { display: flex; gap: 10px; align-items: flex-start; }
+.arrival-mode-dialog input[type="checkbox"] { width: 18px; height: 18px; flex-shrink: 0; }
+.arrival-latest, .arrival-heading, .arrival-counts {
+  margin: 16px 23px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+}
+.arrival-latest {
+  padding: 19px 22px;
+  background: #174e40;
+  color: white;
+  border-radius: 12px;
+}
+.arrival-latest small, .arrival-latest strong { display: block; color: inherit; }
+.arrival-latest small { color: #d6eada; margin-bottom: 6px; font-size: 13px; }
+.arrival-latest strong { font-size: 17px; }
+.arrival-latest a { color: #ffdf9d; font-weight: 600; }
+.arrival-heading h3 { margin: 0 0 4px; }
+.arrival-heading small { color: #52684f; }
+.arrival-counts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+.arrival-counts > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  font-size: 14px;
+  background: #f0f4ee;
+  border-radius: 10px;
+  color: #324e3c;
+}
+.arrival-counts strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.arrival-counts > div:nth-child(2) { background: #e5f4e8; color: #175739; }
+.arrival-counts > div:nth-child(3) { background: #fff2d8; color: #824900; }
+#arrival-review { scroll-margin-top: 80px; }
+@media (max-width: 900px) {
+  .arrival-counts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .arrival-counts > div { padding: 10px; }
+  .arrival-latest, .arrival-heading, .arrival-counts { margin-inline: 14px; }
+}
