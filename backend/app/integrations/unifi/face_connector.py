@@ -16,8 +16,9 @@ from ...config import ROOT, get_settings
 from ...db import SessionLocal, get_db
 from ...domain import LIMA
 from ...pilot_automatic import register_if_eligible
-from ...pilot_models import PilotProtectSuggestion
+from ...pilot_models import PilotProtectSuggestion, last_reset
 from .identity_probe import ConsoleSession, ProbeError, Sample, authenticate, compare_sample, read_catalog, read_history
+from .history_recovery import recent, recover
 from .models import WebhookReceipt
 from .monitor import require_local
 from .monitor_config import load_monitor_config
@@ -133,10 +134,16 @@ def alerts(db, since, until):
     query = select(WebhookReceipt).where(
         WebhookReceipt.received_at >= since, WebhookReceipt.received_at < until,
     ).order_by(WebhookReceipt.received_at.desc(), WebhookReceipt.id.desc())
+    cutoffs = {}
     seen = set()
     for receipt in db.scalars(query.execution_options(yield_per=50)):
         alert = parse_alert(receipt)
-        if alert and alert[0].event not in seen:
+        if not alert:
+            continue
+        day = alert[2].date()
+        if day not in cutoffs:
+            cutoffs[day] = last_reset(db, day)
+        if (not cutoffs[day] or alert[2] > cutoffs[day]) and alert[0].event not in seen:
             seen.add(alert[0].event)
             yield alert
 
@@ -285,11 +292,42 @@ def poll_batch(db, account, deferred):
     status.update(message="Consulta automática completada.", results=results)
 
 
+class HistoryReader:
+    def __init__(self):
+        self.session = self.key = self.expiry = None
+        self.next_check = datetime.now(LIMA)
+
+    def close(self):
+        if self.session:
+            self.session.close()
+        self.session = None
+
+    def check(self, db, account):
+        now = datetime.now(LIMA)
+        if now < self.next_check:
+            return
+        self.next_check = now + timedelta(seconds=18)
+        key = gate_key()
+        if not self.session or key != self.key or now >= self.expiry:
+            self.close()
+            self.session = ConsoleSession(CONSOLE, PIN)
+            authenticate(self.session, account["username"], account["password"], CAMERA)
+            self.key, self.expiry = key, now + timedelta(minutes=30)
+        events = recent(self.session, now)
+        catalog = read_catalog(self.session) if events else {}
+        status["history"] = recover(db, events, str(CONSOLE), CAMERA, catalog,
+                                    datetime.fromisoformat(account["begin"]), automatic_since, datetime.now(LIMA))
+
+
 def poll(stop):
+    reader = HistoryReader()
     deferred = set()
     next_retry = datetime.now(LIMA)
     while not stop.wait(10):
-        if not VAULT.exists() or not lock.acquire(blocking=False):
+        if not VAULT.exists():
+            reader.close()
+            continue
+        if not lock.acquire(blocking=False):
             continue
         try:
             if status["paused"]:
@@ -304,12 +342,22 @@ def poll(stop):
             account = json.loads(protect_bytes(VAULT.read_bytes(), decrypt=True))
             with SessionLocal() as db:
                 poll_batch(db, account, deferred)
+                try:
+                    reader.check(db, account)
+                except Exception as exc:
+                    reader.close()
+                    if isinstance(exc, ProbeError) and ("HTTP 401" in str(exc) or "HTTP 403" in str(exc)
+                                                       or "auth/login" in str(exc)):
+                        raise
+                    status["history"] = {"error": "Historial no disponible. Se reintentará."}
+                    reader.next_check = datetime.now(LIMA) + timedelta(minutes=1)
         except (ProbeError, ReviewError) as error:
             status.update(message=str(error), paused=True)
         except Exception:
             status.update(message="Consulta interrumpida. Comprueba la configuración.", paused=True)
         finally:
             lock.release()
+    reader.close()
 
 
 @asynccontextmanager

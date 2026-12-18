@@ -6,7 +6,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, StrictBool, StringConstraints
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, delete
+from fastapi.encoders import jsonable_encoder
+from .pilot_models import DemoRound, last_reset
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -77,10 +79,12 @@ def daily_suggestions(db: Session, day: date, is_open: bool, enrolled_codes: set
             elif student_code not in enrolled_codes:
                 reason = "not_enrolled"
         suggestions.append({
+            **({"resolution": suggestion.resolution} if suggestion.resolution else {}),
+            **({"source": "history"} if suggestion.receipt_id is None else {}),
             "id": suggestion.id, "detected_at": suggestion.detected_at, "review_reason": reason,
             "student_code": student_code if reason is None else None,
         })
-        if suggestion.console == str(CONSOLE):
+        if suggestion.console == str(CONSOLE) and (suggestion.receipt_id or suggestion.event_id not in by_event):
             by_event[suggestion.event_id] = suggestions[-1]
     start = datetime.combine(day, time.min, LIMA)
     for sample, label, detected in alerts(db, start - timedelta(seconds=1), start + timedelta(days=1, minutes=5)):
@@ -88,7 +92,7 @@ def daily_suggestions(db: Session, day: date, is_open: bool, enrolled_codes: set
             continue
         if sample.event in by_event:
             item = by_event[sample.event]
-            if item["review_reason"] not in ("unverified", "no_link"):
+            if item["review_reason"] not in ("unverified", "no_link", "multiple_groups"):
                 continue
         else:
             item = {"id": sample.receipt, "student_code": None, "review_reason": "unverified", "detected_at": detected}
@@ -117,7 +121,7 @@ def get_daily_ingress(db: DB, day: date | None = None):
         PilotIngressMark, and_(PilotIngressMark.student_code == PilotStudent.code, PilotIngressMark.school_date == day),
     ).where(enrolled_on(day)).order_by(PilotStudent.name, PilotStudent.code)).all() if journey.is_open else []
     return {
-        "school_date": day, "today": today, "timezone": "America/Lima", "gate": "Portón principal",
+        "reset_at": last_reset(db, day), "school_date": day, "today": today, "timezone": "America/Lima", "gate": "Portón principal",
         "entry_time": journey.entry_time.strftime("%H:%M"), "tolerance_minutes": journey.tolerance_minutes,
         "on_time_until": journey.cutoff(day).strftime("%H:%M:%S"), "actor": PILOT_ACTOR,
         "is_open": journey.is_open, "exception_reason": journey.exception_reason,
@@ -155,6 +159,37 @@ def school_snapshot(db: DB, day: date | None = None):
     return daily
 
 
+class ResetDemo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    school_date: date
+    reset_at: datetime | None
+    confirm: StrictBool
+
+
+@router.post("/reset-demo")
+def reset_demo(data: ResetDemo, request: Request, db: DB):
+    if request.headers.get("x-trener-local") != "1" or not data.confirm:
+        raise HTTPException(403, "Confirma el reinicio desde Ingreso de hoy.")
+    if not face_connector.lock.acquire(timeout=8):
+        raise HTTPException(409, "Hay una consulta en curso. Inténtalo de nuevo.")
+    try:
+        lock_rules(db, editing=True)
+        now = now_lima()
+        day = now.date()
+        if data.school_date != day or not journey_on(db, day).is_open or last_reset(db, day) != data.reset_at:
+            raise HTTPException(409, "La jornada o la ronda cambió. Actualiza antes de reiniciar.")
+        records = {}
+        for model in (PilotIngressMark, PilotProtectSuggestion):
+            rows = db.execute(delete(model).where(model.school_date == day).returning(*model.__table__.columns))
+            records[model.__tablename__] = [jsonable_encoder(dict(row)) for row in rows.mappings()]
+        db.add(DemoRound(school_date=day, closed_at=now, records=records))
+        db.commit()
+        face_connector.retry_counts.clear()
+        return {"reset_at": now, "marks": len(records["pilot_ingress_marks"])}
+    finally:
+        face_connector.lock.release()
+
+
 class ModeChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
     school_date: date
@@ -181,6 +216,37 @@ def change_mode(data: ModeChoice, request: Request, db: DB):
         face_connector.lock.release()
 
 
+class CloseAlert(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    suggestion_id: UUID
+    school_date: date
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=180)]
+
+
+@router.post("/close-alert")
+def close_alert(data: CloseAlert, request: Request, db: DB):
+    if request.headers.get("x-trener-local") != "1":
+        raise HTTPException(403, "Usa el panel local.")
+    lock_rules(db, editing=False)
+    row = db.get(PilotProtectSuggestion, data.suggestion_id, with_for_update=True)
+    if row is None:
+        receipt = db.get(WebhookReceipt, data.suggestion_id, with_for_update=True)
+        alert = parse_alert(receipt) if receipt else None
+        if not alert or alert[2].date() != data.school_date:
+            raise HTTPException(409, "Actualiza la jornada para revisar el aviso.")
+        try:
+            row = stage_review(db, ReviewedDetection(receipt.id, alert[0].event, CONSOLE, CAMERA, 0))
+        except ReviewError:
+            raise HTTPException(409, "El aviso cambió. Actualiza la jornada.") from None
+    if (row.console != str(CONSOLE) or row.school_date != data.school_date or row.resolution
+            or db.scalar(select(PilotIngressMark.id).where(PilotIngressMark.protect_suggestion_id == row.id))):
+        raise HTTPException(409, "El aviso cambió o ya fue resuelto.")
+    row.resolution = data.reason
+    row.resolved_at = now_lima()
+    db.commit()
+    return {"closed": True}
+
+
 class ProfileLink(BaseModel):
     model_config = ConfigDict(extra="forbid")
     suggestion_id: UUID
@@ -192,7 +258,7 @@ class ProfileLink(BaseModel):
 def link_profile(data: ProfileLink, db: DB):
     lock_rules(db, editing=False)
     row = db.get(PilotProtectSuggestion, data.suggestion_id, with_for_update=True)
-    if (not row or row.console != str(CONSOLE) or not row.group_id or row.review_reason
+    if (not row or row.resolution or not row.receipt_id or row.console != str(CONSOLE) or not row.group_id or row.review_reason
             or row.school_date != data.school_date or not journey_on(db, data.school_date).is_open
             or not data.student_code):
         raise HTTPException(409, "Se requiere un perfil verificado y jornada abierta.")
@@ -225,6 +291,7 @@ def record_manual_ingress(data: ManualIngress, db: DB, response: Response):
         sample = alert[0]
         existing = db.scalar(select(PilotProtectSuggestion).where(
             PilotProtectSuggestion.console == str(CONSOLE), PilotProtectSuggestion.event_id == sample.event,
+            PilotProtectSuggestion.receipt_id.is_not(None),
         ))
         if existing is None:
             try:
@@ -235,9 +302,12 @@ def record_manual_ingress(data: ManualIngress, db: DB, response: Response):
         db.refresh(existing, with_for_update=True)
         linked = db.execute(suggestions_with_links().where(PilotProtectSuggestion.id == existing.id)).one().student_code
         used = db.scalar(select(PilotIngressMark.student_code).where(PilotIngressMark.protect_suggestion_id == suggestion_id))
-        if existing.review_reason != "unverified" or any(code and code != data.student_code for code in (linked, used)):
+        if existing.resolution or existing.review_reason not in ("unverified", "multiple_groups") or any(code and code != data.student_code for code in (linked, used)):
             raise HTTPException(409, "La detección requiere revisión o ya está asignada.")
     elif suggestion_id is not None:
+        target = db.get(PilotProtectSuggestion, suggestion_id, with_for_update=True)
+        if not target or target.resolution:
+            raise HTTPException(409, "Este aviso ya no está pendiente.")
         match = db.execute(suggestions_with_links().where(
             PilotProtectSuggestion.id == data.protect_suggestion_id,
             PilotProtectSuggestion.school_date == data.school_date,

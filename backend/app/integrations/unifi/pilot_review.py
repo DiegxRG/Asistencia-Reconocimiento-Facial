@@ -77,7 +77,11 @@ def stage_review(db: Session, review: ReviewedDetection) -> PilotProtectSuggesti
     if receipt is None:
         raise ReviewError("No se encontró la recepción en PostgreSQL.")
     detected_at = received_detection(receipt, review)
+    from ...pilot_models import last_reset
     school_date = detected_at.date()
+    cutoff = last_reset(db, school_date)
+    if cutoff and detected_at <= cutoff:
+        raise ReviewError("La detección pertenece a una ronda anterior.")
     console = str(review.console)
     reason = None
     if review.group_id is None:
@@ -88,6 +92,7 @@ def stage_review(db: Session, review: ReviewedDetection) -> PilotProtectSuggesti
     ).on_conflict_do_nothing())
     suggestion = db.scalar(select(PilotProtectSuggestion).where(
         PilotProtectSuggestion.console == console, PilotProtectSuggestion.event_id == review.event_id,
+        PilotProtectSuggestion.receipt_id.is_not(None),
     ))
     if suggestion is None or (suggestion.detected_at, suggestion.group_id, suggestion.review_reason) != (
         detected_at, review.group_id, reason,

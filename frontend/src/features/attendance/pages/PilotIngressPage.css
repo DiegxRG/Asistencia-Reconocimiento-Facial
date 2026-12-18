@@ -63,3 +63,6 @@
   .arrival-counts > div { padding: 10px; }
   .arrival-latest, .arrival-heading, .arrival-counts { margin-inline: 14px; }
 }
+
+#arrival-review td:last-child .school-link { display: block; text-align: left; }
+#arrival-review td:last-child .school-link + .school-link { margin-top: 8px; color: #775322; }

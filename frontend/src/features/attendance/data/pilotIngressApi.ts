@@ -17,6 +17,7 @@ export type PilotStudent = {
 };
 
 export type PilotDay = {
+  reset_at?: string | null;
   mode?: { automatic: boolean; preferred?: boolean; ready: boolean };
   school_date: string;
   today: string;
@@ -33,6 +34,8 @@ export type PilotDay = {
 };
 
 export type ProtectSuggestion = {
+  source?: 'webhook' | 'history';
+  resolution?: string;
   retry_attempt?: number;
   receipt_id?: string;
   label?: string;
@@ -52,6 +55,20 @@ type ManualIngress = {
 };
 
 const endpoint = '/api/pilot/ingress';
+
+export function closeAlert(suggestion_id: string, school_date: string, reason: string) {
+  return request<{ closed: boolean }>(endpoint + '/close-alert', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Trener-Local': '1' },
+    body: JSON.stringify({ suggestion_id, school_date, reason }),
+  }, 'No se pudo cerrar el aviso.');
+}
+
+export function resetDemo(day: PilotDay) {
+  return request<{ reset_at: string; marks: number }>(endpoint + '/reset-demo', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Trener-Local': '1' },
+    body: JSON.stringify({ school_date: day.school_date, reset_at: day.reset_at ?? null, confirm: true }),
+  }, 'No se pudo reiniciar la demo. Actualiza la jornada.');
+}
 
 export function changeMode(automatic: boolean, school_date: string, entry_only: boolean) {
   return request<{ automatic: boolean; preferred?: boolean; ready: boolean }>(endpoint + '/mode', {

@@ -32,7 +32,8 @@ def register_if_eligible(db, suggestion, enabled_at, now):
         student_code=code, school_date=day, occurred_at=detected,
         punctuality="on_time" if detected <= journey.cutoff(day) else "late",
         origin="automatic", actor="TRENER · Protect",
-        verification="Perfil único verificado en acceso exclusivo de entrada declarado por el operador.",
+        verification=("Historial Protect" if suggestion.receipt_id is None else "Alarma Protect")
+        + " · Perfil verificado en acceso exclusivo de entrada declarado por el operador.",
         protect_suggestion_id=suggestion.id,
     ).on_conflict_do_nothing(constraint="uq_pilot_ingress_student_day").returning(PilotIngressMark.id))
     return mark is not None

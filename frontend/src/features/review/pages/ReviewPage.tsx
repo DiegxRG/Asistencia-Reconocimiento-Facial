@@ -82,7 +82,7 @@ export default function ReviewPage() {
             <tr key={e.id}>
               <td>
                 <strong>{limaParts(e.occurredAt).time}</strong>
-                <small>{e.sourceId}</small>
+                <small>{live ? 'Protect · G6 Turret' : e.sourceId}</small>
               </td>
               <td>
                 <Person
@@ -101,7 +101,7 @@ export default function ReviewPage() {
                 </Badge>
               </td>
               <td>
-                {live && e.review === 'open' ? <a className="school-link" href={`/ingreso-hoy?day=${day}#arrival-review`}>Revisar ingreso</a> : e.review === 'open' ? (
+                {live && e.review === 'open' ? <a className="school-link" href={`/ingreso-hoy?day=${day}&review=${encodeURIComponent(e.id)}#arrival-review`}>Revisar ingreso</a> : e.review === 'open' ? (
                   <button
                     className="school-link"
                     onClick={() => {

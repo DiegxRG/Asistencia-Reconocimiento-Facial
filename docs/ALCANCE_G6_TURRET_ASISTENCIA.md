@@ -281,3 +281,22 @@ La opción se guarda localmente vinculada al certificado, consola, cámara y arc
 ### 18/12/2026 · Lanzador para Ethernet y Teleport
 
 Ejecución local de iniciar-colegio.ps1 -SinVentana sobre Teleport activo. Ruta a 10.51.1.1, certificado cotejado, Protect 7.4.114, G6 esperada CONNECTED, receptor disponible en 192.168.2.1:8010 y siete matrículas. Modo automático habilitado previamente. No se probó un nuevo envío ni se generó una asistencia. El adaptador Ethernet estaba desconectado. Las pruebas de selección de ruta sin red no validan el origen LAN 10.51.1.1 ni la recepción por cable. Seguir [el ensayo previo](DEMO_FUERA_DE_SEDE.md) con dirección reservada, Test Alarm desde Protect y cruce real antes de presentar.
+
+### 18/12/2026 · Contraste de historial, webhook y asistencia (Lima, 15:22–15:25)
+
+Lectura directa por Teleport a 10.51.1.1 con certificado cotejado, Protect 7.4.114 y G6 Turret CONNECTED. Sesión local, cámaras, catálogo e historial respondieron HTTP 200. Siete vínculos distintos coinciden 1:1 con los siete IDs del catálogo, incluidos seis con prefijo face_. El formato del ID no acredita que sea ficticio. No se cambiaron vínculos ni marcas.
+
+La consulta de detecciones faciales del día devolvió 18 eventos. Cinco contenían perfiles vinculados desde el inicio del proceso receptor actual (10:49:50). Dos tenían recepción en PostgreSQL. Sin recepción a las 13:33:41, 13:52:14 y 14:05:18. Confirmar Alarm Manager → History y resultado de entrega antes de atribuirlo a alarma o transporte. La hora de inicio del proceso no demuestra conectividad continua.
+
+- 11:40:19, grupo único, recibido 11:40:22, una marca automática de tardanza.
+- 13:53:40, captura vinculada 13:53:42, disparador 13:53:43, recibido 13:53:44. Otra captura con objeto distinto y grupo sin nombre ajeno al catálogo a las 13:53:55. Cuarto intento, multiple_groups. Ambos webhooks llevan group.name y detectedThumbnails vacío. La correlación usa todo el evento y no discrimina capturas posteriores al aviso. Dos objetos no demuestran dos personas distintas.
+
+No convertir automáticamente el historial en asistencia. Para ensayos posteriores medir desfase de reloj y verificar correlación por disparador antes de cambiar la regla. Mantener revisión si hay ambigüedad.
+
+### 18/12/2026 · Recuperación por historial y evidencia por perfil
+
+Despliegue local a las 15:33 Lima, Teleport, consola 10.51.1.1 verificada por certificado, Protect 7.4.114 y G6 CONNECTED. Receptor ready, jornada abierta, siete fichas vinculadas y una marca existente. Migración a819de22b315. El conector consultó el historial a las 15:33:21 y 15:33:41 sin añadir marcas. El modo sigue dependiendo del acceso físico exclusivo declarado. Una detección no prueba por sí misma la dirección de paso.
+
+El lector reutiliza una sesión local en memoria. Consulta aproximadamente cada 20 segundos los últimos cinco minutos de eventos. Solo procesa capturas de eventos cerrados con clockBestWall dentro del evento, de hoy y con antigüedad máxima de dos minutos. Requiere grupo único en catálogo y vínculo previo. Descarta objetos con grupos contradictorios y grupos con varios objetos. Los eventos compartidos admiten personas distintas por objeto y grupo. El webhook original ambiguo puede seguir visible para revisión. Las evidencias del historial no simulan recibos HTTP. Hay unicidad por consola, evento y perfil, y por persona y día para la marca. El modo con confirmación solo propone. Una caída prolongada, una escena abierta demasiado tiempo o un cambio de esquema pueden dejar ingresos sin registrar. Revisar el campo history del estado local del conector.
+
+Pruebas aisladas en PostgreSQL con dos perfiles, desconocidos, conflictos, duplicados y modo con confirmación. En lectura de 18 eventos reales se encontraron 12 capturas candidatas vinculadas, incluidas las de las 13:52:16, 13:53:42 y 14:05:24. No se insertaron registros históricos. Pendiente la validación física de un ingreso nuevo sin webhook y de dos perfiles compartiendo evento.

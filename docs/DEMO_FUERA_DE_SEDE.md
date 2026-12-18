@@ -66,3 +66,15 @@ Haz el ensayo completo en la empresa con la misma laptop, adaptador Ethernet, pu
 ## 6. Al terminar
 
 Desactiva Automático antes de mover la G6. Restaura el destino original de la alarma, detén el receptor identificado del ensayo o apaga la laptop antes de cambiar de red. El comando `pwsh -NoProfile -File .\scripts\stop.ps1` detiene el portal y la API, no el receptor independiente. Conserva las marcas. Apaga ordenadamente el gateway. Al volver, valida el montaje original con [INICIO_TRENER.md](../INICIO_TRENER.md) y otro Test Alarm antes de reactivar. Registra fecha, transporte, versión, cámara, resultado y pendientes sin datos personales ni secretos.
+
+## 7. Repetir la demostración el mismo día
+
+En Ingreso de hoy, deja libre el encuadre hasta que termine el evento anterior. Pulsa **Reiniciar demo** junto a Actualizar jornada y confirma con **Archivar y reiniciar**. Cancela si necesitas conservar las marcas en la vista actual. La acción afecta a toda la jornada de hoy, incluso con filtro de salón. No se ofrece para días cerrados o pasados.
+
+Se archivan en PostgreSQL las marcas manuales y automáticas y las sugerencias de la ronda. Se conservan recepciones originales, historial de Protect, vínculos, matrícula y modo de ingreso. No hay restauración desde el panel. La hora de inicio de la ronda queda visible. No uses esta acción con asistencia escolar oficial.
+
+Verifica que figure Automático si el acceso sigue siendo exclusivo y que todos estén sin marca. Haz un paso nuevo después de cerrar la escena anterior. Los eventos iniciados antes del reinicio se excluyen aunque lleguen con retraso. Cada persona puede registrar una primera marca nueva en cada ronda.
+
+## 8. Resolver avisos
+
+En Revisión → Pendientes pulsa Revisar ingreso. El enlace identifica el aviso concreto. Si hay varios perfiles, el nombre es orientativo. Selecciona una ficha solo si verificaste la identidad, el ingreso y la hora. La confirmación crea una marca manual sin cambiar vínculos. Si la entrada no es verificable o ya se registró por otra vía, usa Cerrar sin registrar, escribe el motivo y confirma. La decisión se conserva en Resueltas. Abrir o cancelar no quita el pendiente.

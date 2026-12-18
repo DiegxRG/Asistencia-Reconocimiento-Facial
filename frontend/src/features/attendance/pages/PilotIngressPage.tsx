@@ -3,12 +3,12 @@ import './PilotIngressPage.css';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { Person } from '../../../shared/ui/SchoolPrimitives';
 import { Badge, DataTable, Empty, Field, Help, Panel, textValue } from '../../../shared/ui/SchoolUI';
-import { changeMode, getPilotDay, linkProfile, savePilotIngress, type PilotDay, type PilotMark, type PilotStudent, type ProtectSuggestion } from '../data/pilotIngressApi';
+import { closeAlert, resetDemo, changeMode, getPilotDay, linkProfile, savePilotIngress, type PilotDay, type PilotMark, type PilotStudent, type ProtectSuggestion } from '../data/pilotIngressApi';
 
 const limaTime = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', timeStyle: 'medium', hourCycle: 'h23' });
 const limaDateTime = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' });
 const reviewLabels: Record<NonNullable<ProtectSuggestion['review_reason']>, string> = {
-  multiple_groups: 'Varios grupos faciales',
+  multiple_groups: 'Varios perfiles en el aviso. Consulta las capturas individuales',
   unverified: 'Coincidencia sin verificar',
   no_link: 'Sin participante vinculado',
   not_enrolled: 'Sin matrícula vigente',
@@ -36,11 +36,22 @@ export default function PilotIngressPage() {
   const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState<{ student: PilotStudent; suggestion?: ProtectSuggestion } | null>(null);
   const [detail, setDetail] = useState<PilotMark | null>(null);
+  const [closing, setClosing] = useState<ProtectSuggestion | null>(null);
   const [review, setReview] = useState<ProtectSuggestion | null>(null);
 
   useEffect(() => {
     if (snapshot && !scrolled.current && window.location.hash === '#arrival-review') {
-      document.getElementById('arrival-review')?.scrollIntoView();
+      const id = new URLSearchParams(window.location.search).get('review');
+      const item = snapshot.protect_suggestions.find(s => s.id === id);
+      const student = snapshot.students.find(s => s.code === item?.student_code);
+      document.getElementById('arrival-review')?.scrollIntoView?.();
+      if (id) {
+        if (!item || item.resolution || student?.mark) setNotice('Este aviso ya no está pendiente.');
+        else if (item.retry_attempt) setNotice('Protect sigue verificando la identidad.');
+        else if (snapshot.is_open && student) setSelected({ student, suggestion: item });
+        else if (snapshot.is_open && item.receipt_id) setReview(item);
+        else setClosing(item);
+      }
       scrolled.current = true;
     }
   }, [snapshot, scrolled]);
@@ -77,6 +88,7 @@ export default function PilotIngressPage() {
       item.code === student.code ? { ...item, mark } : item,
     ) }));
     setSelected(null);
+    window.dispatchEvent(new Event('trener:review'));
     if (selected?.suggestion?.receipt_id) setReload(n => n + 1);
     setNotice(created ? `Ingreso guardado para ${student.name}.` : `Ya existía un ingreso para ${student.name}. La marca anterior se conserva.`);
   }
@@ -106,15 +118,21 @@ export default function PilotIngressPage() {
           }} />
         </Field>}
         <button type="button" className="school-button secondary" onClick={() => loadDay(requestedDay)}>Actualizar jornada</button>
+        {snapshot?.is_open && snapshot.today === snapshot.school_date && snapshot.reset_at !== undefined &&
+          <ResetDemo key={snapshot.reset_at ?? 'initial'} day={snapshot} done={() => {
+            loadDay(snapshot.school_date);
+            setNotice('Nueva ronda iniciada. Esperando nuevos ingresos.');
+          }} />}
+        {snapshot?.reset_at && <small>Ronda desde las {limaTime.format(new Date(snapshot.reset_at))}</small>}
       </div>
       {snapshot?.is_open && latest && <div className="arrival-latest" aria-live="polite">
         <div><small>Última detección · {limaTime.format(new Date(latest.detected_at))}</small>
-          <strong>{recent?.name ?? (latest.retry_attempt ? 'Verificando identidad…' : 'Revisión pendiente')}</strong></div>
+          <strong>{recent?.name ?? (latest.resolution ? 'Aviso cerrado' : latest.retry_attempt ? 'Verificando identidad…' : 'Revisión pendiente')}</strong></div>
         {recent && <div><small>Grado y sección</small><strong>{classroom(recent)}</strong></div>}
         <div><small>Ingreso de la jornada</small><strong>{recent?.mark ?
           `${limaTime.format(new Date(recent.mark.occurred_at))} · ${recent.mark.punctuality === 'late' ? 'Tardanza' : 'Puntual'}` :
-          latest.retry_attempt ? 'Consultando Protect de nuevo' : 'Sin confirmar'}</strong></div>
-        {!recent?.mark && <a href="#arrival-review">Ver aviso</a>}
+          latest.resolution ? 'Cerrado sin registro' : latest.retry_attempt ? 'Consultando Protect de nuevo' : 'Sin confirmar'}</strong></div>
+        {!latest.resolution && !recent?.mark && <a href="#arrival-review">Ver aviso</a>}
       </div>}
       {notice && <p className="school-help" role="status">{notice}</p>}
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
@@ -122,6 +140,13 @@ export default function PilotIngressPage() {
       {snapshot && !snapshot.is_open && <p role="status"><strong>Sin jornada.</strong>{' '}
         {snapshot.exception_reason ?? 'La fecha no está habilitada en el horario semanal.'}
       </p>}
+      {snapshot && closing && <CloseAlertDialog day={snapshot.school_date} suggestion={closing}
+        cancel={() => setClosing(null)} done={() => {
+          setClosing(null);
+          setNotice('Aviso cerrado sin registrar asistencia.');
+          setReload(n => n + 1);
+          window.dispatchEvent(new Event('trener:review'));
+        }} />}
       {snapshot?.is_open && <>
         {snapshot.exception_reason && <Help>Horario especial: {snapshot.exception_reason}.</Help>}
         <div className="arrival-heading">
@@ -159,26 +184,29 @@ export default function PilotIngressPage() {
           {suggestions.map((suggestion) => {
             const student = snapshot.students.find(({ code }) => code === suggestion.student_code);
             return <tr key={suggestion.id}>
-              <td>{limaTime.format(new Date(suggestion.detected_at))}</td>
+              <td>{limaTime.format(new Date(suggestion.detected_at))}
+                {suggestion.source === 'history' && <small> · Historial Protect</small>}</td>
               <td>{student ? <>{student.name} <small>{classroom(student)}</small></> :
                 suggestion.label ? <>Protect · {suggestion.label}</> : '—'}</td>
-              <td>{suggestion.retry_attempt ? 'Verificando identidad…' :
+              <td>{suggestion.resolution ? <>Cerrado sin registro · {suggestion.resolution}</> : suggestion.retry_attempt ? 'Verificando identidad…' :
                 suggestion.review_reason ? `Revisar: ${reviewLabels[suggestion.review_reason]}` :
                 student?.mark ? <><span>Ingreso registrado</span> · {limaTime.format(new Date(student.mark.occurred_at))}</> : 'Pendiente de confirmación'}</td>
-              <td>{student && !student.mark ?
+              <td>{suggestion.resolution ? 'Resuelto' : student && !student.mark ?
                 <button type="button" className="school-link" onClick={() => setSelected({ student, suggestion })}>
                   Revisar ingreso de {student.name}
                 </button> : !student && snapshot.is_open && suggestion.receipt_id && !suggestion.retry_attempt ?
                 <button type="button" className="school-link" onClick={() => setReview(suggestion)}>
                   {suggestion.review_reason === 'no_link' ? 'Vincular perfil' : 'Identificar participante'}
-                </button> : '—'}
+                </button> : null}
+                {!suggestion.resolution && !student?.mark && !suggestion.retry_attempt &&
+                  <button type="button" className="school-link" onClick={() => setClosing(suggestion)}>Cerrar sin registrar</button>}
               </td>
             </tr>;
           })}
         </DataTable>
       </section>}
       {snapshot?.is_open && <>
-        {review && <ReviewDialog day={snapshot} suggestion={review} close={() => setReview(null)}
+        {review && <ReviewDialog day={snapshot} suggestion={review} dismiss={() => { setClosing(review); setReview(null); }} close={() => setReview(null)}
           choose={student => { setSelected({ student, suggestion: review }); setReview(null); }}
           linked={() => { setReview(null); setNotice('Perfil vinculado. Confirma el ingreso por separado.'); setReload(n => n + 1); }} />}
         {selected && <ManualIngressDialog day={snapshot} {...selected} onClose={() => setSelected(null)} onSaved={saved} />}
@@ -197,6 +225,41 @@ export default function PilotIngressPage() {
       </Dialog>}
     </Panel>
   );
+}
+
+function ResetDemo({ day, done }: { day: PilotDay; done: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const close = () => { if (!busy) { setOpen(false); setError(''); } };
+  async function confirm() {
+    setBusy(true);
+    try {
+      await resetDemo(day);
+      done();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Actualiza la jornada.');
+      setBusy(false);
+    }
+  }
+  return <>
+    <button className="school-button secondary" type="button" onClick={() => setOpen(true)}>Reiniciar demo</button>
+    {open && <Dialog titleId="reset-title" onClose={close}>
+      <h2 id="reset-title">¿Empezar una nueva ronda?</h2>
+      <div className="school-form arrival-mode-dialog">
+        <p>Se archivarán todas las marcas y detecciones de hoy, incluidos los ingresos manuales.
+          Todos volverán a figurar sin marca.</p>
+        <p>Se conservan los perfiles y el modo de registro. Espera a que termine el paso anterior antes de reiniciar.</p>
+        {error && <p role="alert" className="form-error">{error}</p>}
+        <div className="school-actions">
+          <button type="button" className="school-button secondary" disabled={busy} onClick={close}>Cancelar</button>
+          <button type="button" className="school-button" disabled={busy} onClick={confirm}>
+            {busy ? 'Reiniciando…' : 'Archivar y reiniciar'}
+          </button>
+        </div>
+      </div>
+    </Dialog>}
+  </>;
 }
 
 function ModeControl({ day, mode, refresh }: {
@@ -302,7 +365,35 @@ function ManualIngressDialog({ day, student, suggestion, onClose, onSaved }: {
   </Dialog>;
 }
 
-function ReviewDialog({ day, suggestion, close, choose, linked }: {
+function CloseAlertDialog({ day, suggestion, cancel, done }: {
+  day: string; suggestion: ProtectSuggestion; cancel: () => void; done: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return <Dialog titleId="close-alert" onClose={() => { if (!busy) cancel(); }}>
+    <h2 id="close-alert">Cerrar sin registrar asistencia</h2>
+    <p>Aviso de las {limaTime.format(new Date(suggestion.detected_at))}. Se conservará en Resueltas.</p>
+    <form className="school-form" onSubmit={async event => {
+      event.preventDefault();
+      const reason = textValue(new FormData(event.currentTarget), 'reason').trim();
+      if (busy) return;
+      setBusy(true);
+      try { await closeAlert(suggestion.id, day, reason); done(); }
+      catch (cause) { setBusy(false); setError(cause instanceof Error ? cause.message : 'Actualiza la jornada.'); }
+    }}>
+      <Field label="Motivo del cierre"><input required name="reason" minLength={3} maxLength={180}
+        placeholder="Ej. Ingreso no verificable" /></Field>
+      {error && <p role="alert">{error}</p>}
+      <div className="school-actions">
+        <button type="button" className="school-button secondary" disabled={busy} onClick={cancel}>Cancelar</button>
+        <button className="school-button" disabled={busy}>Confirmar cierre</button>
+      </div>
+    </form>
+  </Dialog>;
+}
+
+function ReviewDialog({ day, suggestion, close, choose, linked, dismiss }: {
+  dismiss: () => void;
   day: PilotDay; suggestion: ProtectSuggestion; close: () => void; choose: (student: PilotStudent) => void; linked: () => void;
 }) {
   const permanent = suggestion.review_reason === 'no_link';
@@ -326,6 +417,7 @@ function ReviewDialog({ day, suggestion, close, choose, linked }: {
   return <Dialog titleId="review-title" onClose={() => { if (!busy) close(); }}>
     <h2 id="review-title">{permanent ? 'Vincular perfil facial' : 'Identificar participante'}</h2>
     <p>Protect · {suggestion.label || 'Sin nombre'} · {limaTime.format(new Date(suggestion.detected_at))}</p>
+    {suggestion.review_reason === 'multiple_groups' && <p>Se detectaron varios perfiles. Selecciona a una persona solo si verificaste su ingreso.</p>}
     <Help>{permanent ? 'Este perfil se usará para sugerir a la persona en próximos avisos.' :
       'El nombre es orientativo. Comprueba quién ingresó. Esta selección solo se aplica a este aviso.'}</Help>
     <form className="school-form" onSubmit={submit}>
@@ -339,6 +431,7 @@ function ReviewDialog({ day, suggestion, close, choose, linked }: {
       {error && <p role="alert">{error}</p>}
       <div className="school-actions">
         <button type="button" className="school-button secondary" disabled={busy} onClick={close}>Cancelar</button>
+        <button type="button" className="school-link" disabled={busy} onClick={dismiss}>Cerrar sin registrar</button>
         <button className="school-button" disabled={busy}>{permanent ? 'Guardar vínculo' : 'Revisar ingreso'}</button>
       </div>
     </form>

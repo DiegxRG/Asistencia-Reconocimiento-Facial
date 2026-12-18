@@ -22,3 +22,17 @@ it('comparte la matrícula, el salón, la marca y su evidencia sin cargar fichas
   expect(sectionLabel(school, rows[0].placement!.sectionId)).toBe('Secundaria · 5.º C');
   expect(school.identities).toHaveLength(1);
 });
+
+it('quita del contador el aviso cerrado sin crear una marca', () => {
+  const day = '2026-12-18';
+  const alert = { id: 'multi', detected_at: day + 'T18:53:40Z', student_code: null,
+    review_reason: 'multiple_groups' as const };
+  const snapshot = { today: day, school_date: day, is_open: true, gate: 'Entrada', timezone: 'America/Lima',
+    exception_reason: null, entry_time: '08:00', tolerance_minutes: 5, on_time_until: '08:05:00', actor: 'local',
+    students: [], enrollments: [], protect_suggestions: [alert] };
+  expect(projectSchool(snapshot).observations[0].review).toBe('open');
+  const result = projectSchool({ ...snapshot, protect_suggestions: [{ ...alert, resolution: 'No verificable' }] });
+  expect(result.observations.filter(e => e.review === 'open')).toHaveLength(0);
+  expect(result.observations[0]).toMatchObject({ review: 'closed', resolution: 'No verificable' });
+  expect(result.marks).toHaveLength(0);
+});

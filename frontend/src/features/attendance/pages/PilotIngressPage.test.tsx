@@ -168,7 +168,7 @@ it('pide confirmación para una sugerencia y muestra los avisos ambiguos en revi
   open();
   const user = userEvent.setup();
   const suggestion = await screen.findByRole('button', { name: 'Revisar ingreso de Ana Prueba' });
-  expect(screen.getByText('Revisar: Varios grupos faciales')).toBeTruthy();
+  expect(screen.getByText('Revisar: Varios perfiles en el aviso. Consulta las capturas individuales')).toBeTruthy();
   await user.click(suggestion);
   const dialog = within(screen.getByRole('dialog', { name: 'Registrar ingreso verificado' }));
   const time = dialog.getByLabelText<HTMLInputElement>('Hora de ingreso (Lima)');
@@ -180,4 +180,41 @@ it('pide confirmación para una sugerencia y muestra los avisos ambiguos en revi
   expect(JSON.parse(fetch.mock.calls[1][1].body).protect_suggestion_id).toBe('matched');
   expect(await screen.findByText('Ingreso registrado')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Revisar ingreso de Ana Prueba' })).toBeNull();
+});
+
+it('permite cancelar y confirmar el reinicio de la ronda de hoy', async () => {
+  const user = userEvent.setup();
+  const first = { ...snapshot, reset_at: null };
+  const fetch = vi.fn().mockResolvedValueOnce(json(first))
+    .mockResolvedValueOnce(json({ marks: 0, reset_at: day + 'T14:00:00Z' }))
+    .mockResolvedValue(json({ ...first, reset_at: day + 'T14:00:00Z' }));
+  vi.stubGlobal('fetch', fetch);
+  open();
+  await user.click(await screen.findByRole('button', { name: 'Reiniciar demo' }));
+  await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole('button', { name: 'Reiniciar demo' }));
+  await user.click(screen.getByRole('button', { name: 'Archivar y reiniciar' }));
+  expect(await screen.findByText(/Ronda desde las/)).toBeTruthy();
+  expect(fetch.mock.calls[1][0]).toContain('/reset-demo');
+});
+
+it('abre el aviso exacto de Revisión y permite cerrarlo sin una marca', async () => {
+  const alert = { id: 'multi', receipt_id: 'receipt', detected_at: mark.occurred_at,
+    student_code: null, review_reason: 'multiple_groups', label: 'Persona de prueba' };
+  const fetch = vi.fn().mockResolvedValueOnce(json({ ...snapshot, protect_suggestions: [alert] }))
+    .mockResolvedValueOnce(json({ closed: true })).mockResolvedValue(json({ ...snapshot,
+      protect_suggestions: [{ ...alert, resolution: 'Sin evidencia' }] }));
+  vi.stubGlobal('fetch', fetch);
+  window.history.replaceState(null, '', '/ingreso-hoy?review=multi#arrival-review');
+  try {
+    open();
+    const user = userEvent.setup();
+    const dialog = within(await screen.findByRole('dialog', { name: 'Identificar participante' }));
+    await user.click(dialog.getByRole('button', { name: 'Cerrar sin registrar' }));
+    await user.type(screen.getByLabelText('Motivo del cierre'), 'Sin evidencia');
+    await user.click(screen.getByRole('button', { name: 'Confirmar cierre' }));
+    expect(await screen.findByText('Cerrado sin registro · Sin evidencia')).toBeTruthy();
+    expect(fetch.mock.calls[1][0]).toContain('close-alert');
+  } finally { window.history.replaceState(null, '', '/'); }
 });

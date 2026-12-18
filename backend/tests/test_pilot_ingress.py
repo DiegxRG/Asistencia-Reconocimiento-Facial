@@ -375,3 +375,117 @@ def test_review_checks_console_camera_and_real_event_and_keeps_link(pilot, facto
         stage_review(db, other_console)
     suggestions = pilot.get(URL).json()["protect_suggestions"]
     assert sorted(item["student_code"] or "" for item in suggestions) == ["", "DEMO-001"]
+
+@pytest.mark.parametrize("auto,conflict,count", [(True, False, 2), (False, False, 0), (True, True, 0)])
+def test_recovery_per_object_and_retry(pilot, factory, auto, conflict, count):
+    from app.integrations.unifi.history_recovery import recover
+    from app.pilot_models import PilotProtectLink
+    now = datetime(2026, 12, 3, 9, tzinfo=LIMA)
+    ms = int(now.timestamp()*1000)
+    console = str(connector.CONSOLE)
+    def face(obj, group, delay):
+        return dict(type="face", objectId=obj, group={"id": group}, clockBestWall=ms-delay)
+    faces = [face("1", "face_2", 17000), face("1" if conflict else "2", "face_3", 10000),
+             face("3", "unknown", 5000), face("4", "unlinked", 6000)]
+    event = dict(id=str(uuid4()), camera=connector.CAMERA, start=ms-20000, end=ms-1000,
+                 metadata={"detectedThumbnails": faces})
+    with factory() as db:
+        for i in (1, 2):
+            db.add(PilotProtectLink(console=console, student_code=f"DEMO-00{i}", group_id=f"face_{i+1}"))
+        db.commit()
+        def run(events):
+            return recover(db, events, console, connector.CAMERA,
+                           {"face_2": 1, "face_3": 1, "unlinked": 1}, now-timedelta(hours=1),
+                           now-timedelta(minutes=1) if auto else None, now)
+        assert run([dict(event, camera="other"), dict(event, end=None)])["added"] == 0
+        assert run([event])["marked"] == count
+        assert run([event])["added"] == 0
+        assert run([dict(event, id=str(uuid4()))])["marked"] == 0
+        assert db.scalar(select(func.count()).select_from(PilotIngressMark)) == count
+        if count:
+            assert sorted(x.occurred_at for x in db.scalars(select(PilotIngressMark))) == [
+                now-timedelta(seconds=17), now-timedelta(seconds=10)]
+    result = pilot.get(URL + "/school").json()
+    assert len(result["protect_suggestions"]) == (0 if conflict else 4)
+    assert all(x["source"] == "history" for x in result["protect_suggestions"])
+
+
+def test_history_limits_and_double_identity():
+    from app.integrations.unifi.history_recovery import candidates
+    now = datetime(2026, 12, 3, 9, tzinfo=LIMA)
+    ms = int(now.timestamp()*1000)
+    a = dict(type="face", objectId="a", group={"id":"one"}, clockBestWall=ms-10000)
+    def check(faces):
+        event = dict(id=str(uuid4()), camera="cam", start=ms-150000, end=ms-1,
+                     metadata={"detectedThumbnails":faces})
+        return candidates([event], "cam", {"one":1}, now-timedelta(minutes=2), now)
+    assert len(check([a, dict(a, objectId="b", group={"id":"unknown"})])) == 1
+    assert not check([a, dict(a, objectId="b")])
+    assert not check([dict(a, clockBestWall=ms-130000)])
+    assert not check([dict(a, clockBestWall=ms+1)])
+    assert not check([dict(a, objectId=None)])
+
+
+def test_demo_reset_archives_and_accepts_only_new_passes(pilot, factory, face_event, monkeypatch):
+    from app.pilot_models import DemoRound, PilotProtectLink
+    from app.integrations.unifi.history_recovery import recover
+    reset = URL + "/reset-demo"
+    body = dict(school_date=DAY, confirm=True, reset_at=None)
+    headers = {"X-Trener-Local":"1"}
+    now = pilot_ingress.now_lima()
+    connector.VAULT.touch()
+    enabled = now - timedelta(hours=3)
+    monkeypatch.setattr(connector, "automatic_since", enabled)
+    with factory.begin() as db:
+        row = stage_review(db, replace(face_event, student_code="DEMO-001"))
+        first = row.id
+    assert pilot.post(URL + "/manual", json=dict(PAYLOAD, protect_suggestion_id=str(first))).status_code == 201
+    assert pilot.post(reset, json=body).status_code == 403
+    assert pilot.post(reset, headers=headers, json=dict(body, confirm=False)).status_code == 403
+    assert pilot.post(reset, headers=headers, json=dict(body, school_date="2026-12-02")).status_code == 409
+    assert pilot.post(reset, headers=headers, json=body).json()["marks"] == 1
+    assert pilot.post(reset, headers=headers, json=body).status_code == 409
+    day = pilot.get(URL).json()
+    assert day["mode"]["automatic"] and not day["protect_suggestions"]
+    assert all(not student["mark"] for student in day["students"])
+    assert pilot.post(URL + "/manual", json=dict(PAYLOAD, receipt_id=str(face_event.receipt_id))).status_code == 409
+    with factory() as db:
+        assert len(db.scalar(select(DemoRound)).records["pilot_ingress_marks"]) == 1
+        assert db.get(WebhookReceipt, face_event.receipt_id)
+        assert db.scalar(select(PilotProtectLink.student_code)) == "DEMO-001"
+        ms = int(now.timestamp()*1000)
+        def run(start):
+            event = dict(id=str(uuid4()), camera=connector.CAMERA, start=start, end=ms+8000,
+                         metadata={"detectedThumbnails":[dict(type="face", objectId="a",
+                         group={"id":face_event.group_id}, clockBestWall=ms+5000)]})
+            return recover(db,[event],str(connector.CONSOLE),connector.CAMERA,{face_event.group_id:1},
+                           enabled,enabled,now+timedelta(seconds=10))
+        assert run(ms-5000)["added"] == 0
+        assert run(ms+1000)["marked"] == 1
+        assert run(ms+1000)["marked"] == 0
+
+
+@pytest.mark.parametrize("close_only", [True, False])
+def test_multi_profile_resolution(pilot, factory, face_event, close_only):
+    with factory.begin() as db:
+        stage_review(db, replace(face_event, group_count=2, group_id=None))
+    item, = pilot.get(URL + "/school").json()["protect_suggestions"]
+    assert item["receipt_id"] == str(face_event.receipt_id)
+    assert item["review_reason"] == "multiple_groups" and not item["student_code"]
+    body = dict(suggestion_id=item["id"], school_date=DAY, reason="Sin evidencia suficiente")
+    headers = {"X-Trener-Local": "1"}
+    payload = dict(PAYLOAD, receipt_id=item["receipt_id"])
+    if close_only:
+        assert pilot.post(URL + "/close-alert", json=body).status_code == 403
+        assert pilot.post(URL + "/close-alert", json=body, headers=headers).status_code == 200
+        assert pilot.post(URL + "/manual", json=payload).status_code == 409
+    else:
+        assert pilot.post(URL + "/manual", json=payload).status_code == 201
+    assert pilot.post(URL + "/close-alert", json=body, headers=headers).status_code == 409
+    result = pilot.get(URL + "/school").json()
+    updated, = result["protect_suggestions"]
+    if close_only:
+        assert updated["resolution"] == body["reason"] and not updated["mark_id"]
+    else:
+        assert updated["student_code"] == "DEMO-001" and updated["mark_id"]
+    assert sum(bool(s["mark"]) for s in result["students"]) == int(not close_only)

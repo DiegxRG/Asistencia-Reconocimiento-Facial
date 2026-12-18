@@ -7,6 +7,12 @@ import { Toast } from '../../shared/ui/Toast';
 
 export function LiveSchoolProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    const update = () => refresh(n => n + 1);
+    window.addEventListener("trener:review", update);
+    return () => window.removeEventListener("trener:review", update);
+  }, []);
   const [day, setDay] = useState(today);
   const [data, setData] = useState<SchoolData>();
   const [error, setError] = useState(false);
@@ -33,7 +39,7 @@ export function LiveSchoolProvider({ children }: { children: ReactNode }) {
     }
     void load();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [day, pathname]);
+  }, [day, pathname, revision]);
   if (!data) return <main className="storage-error" role="status">{error ?
     'No se pudo consultar el padrón. Reintentando la conexión con TRENER…' : 'Cargando padrón escolar…'}</main>;
   return <SchoolContext.Provider value={{

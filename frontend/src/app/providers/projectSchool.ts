@@ -61,7 +61,8 @@ export function projectSchool(snapshot: SchoolSnapshot): SchoolData {
     school.observations.push({ id: s.id, sourceId: s.id, occurredAt, cameraId: 'protect-g6',
       studentId: s.student_code || undefined, identityRef: s.student_code || '', crossed: !!s.mark_id,
       markId: s.mark_id || undefined, receivedAt: s.received_at ? new Date(s.received_at).toISOString() : occurredAt,
-      receipts: 1, review: marked || s.retry_attempt ? 'none' : 'open',
+      receipts: 1, resolution: s.resolution || (s.mark_id ? 'Ingreso registrado' : undefined),
+      review: s.resolution || (s.mark_id && snapshot.students.some(st => st.mark?.id === s.mark_id && st.mark?.origin === 'manual')) ? 'closed' : marked || s.retry_attempt ? 'none' : 'open',
       reason: s.mark_id ? 'Ingreso registrado' : marked ? 'Ya tiene ingreso' : s.retry_attempt ? 'Verificando identidad' :
         s.review_reason === 'multiple_groups' ? 'Varios perfiles' : s.student_code ? 'Confirmar ingreso' : 'Verificar identidad' });
   }

@@ -1,10 +1,22 @@
 from datetime import date, datetime, time
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Time, UniqueConstraint, Uuid, func
+from sqlalchemy import JSON, select, Index, text, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Time, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
+
+
+class DemoRound(Base):
+    __tablename__ = "pilot_demo_rounds"
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    school_date: Mapped[date] = mapped_column(Date)
+    closed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    records: Mapped[dict] = mapped_column(JSON)
+
+
+def last_reset(db, day):
+    return db.scalar(select(func.max(DemoRound.closed_at)).where(DemoRound.school_date == day))
 
 
 class PilotStudent(Base):
@@ -54,7 +66,10 @@ class PilotProtectLink(Base):
 class PilotProtectSuggestion(Base):
     __tablename__ = "pilot_protect_suggestions"
     __table_args__ = (
-        UniqueConstraint("console", "event_id", name="uq_pilot_protect_event"),
+        Index("uq_pilot_webhook_event", "console", "event_id", unique=True,
+              postgresql_where=text("receipt_id IS NOT NULL")),
+        UniqueConstraint("console", "event_id", "group_id", name="uq_pilot_event_group"),
+        CheckConstraint("receipt_id IS NOT NULL OR group_id IS NOT NULL", name="ck_pilot_history_group"),
         CheckConstraint("(group_id IS NOT NULL AND review_reason IS NULL) OR "
                         "(group_id IS NULL AND review_reason IS NOT NULL "
                         "AND review_reason IN ('multiple_groups', 'unverified'))",
@@ -62,12 +77,14 @@ class PilotProtectSuggestion(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    receipt_id: Mapped[UUID] = mapped_column(ForeignKey("unifi_webhook_receipts.id"), unique=True)
+    receipt_id: Mapped[UUID | None] = mapped_column(ForeignKey("unifi_webhook_receipts.id"), unique=True)
     console: Mapped[str] = mapped_column(String(255))
     event_id: Mapped[UUID] = mapped_column(Uuid)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     school_date: Mapped[date] = mapped_column(Date, index=True)
     group_id: Mapped[str | None] = mapped_column(String(128))
+    resolution: Mapped[str | None] = mapped_column(String(180))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_reason: Mapped[str | None] = mapped_column(String(20))
 
 
